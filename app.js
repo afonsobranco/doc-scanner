@@ -95,7 +95,8 @@ async function renderPage(p, long, bwLong) {
   const t = p.filter === 'bw' ? C.fitLong(nat.w, nat.h, bwLong, 1.6) : C.fitLong(nat.w, nat.h, long, 1);
   const need = Math.min(1, (t.w / nat.w) * 1.25);
   const src = await sourcePixels(p, Math.max(64, Math.round(Math.max(p.w, p.h) * need)));
-  const q = C.rotateQuad(quad.map(([x, y]) => [x * src.width / p.w, y * src.height / p.h]), p.rot);
+  // A 0.5% inset keeps the thin line of desk that bilinear sampling picks up at the page edge out of the scan.
+  const q = C.rotateQuad(C.insetQuad(quad.map(([x, y]) => [x * src.width / p.w, y * src.height / p.h]), 0.005), p.rot);
   const odd = (p.rot / 90) % 2 !== 0;
   const out = C.warp(src, q, odd ? t.h : t.w, odd ? t.w : t.h);
   return C.applyFilter(out, p.filter, p.weight);
@@ -251,7 +252,7 @@ $('#pages').addEventListener('pointerdown', e => {
   e.preventDefault();
   const li = g.closest('.pg'), list = $('#pages');
   const before = pages.map(p => p.id).join();
-  g.setPointerCapture(e.pointerId);
+  try { g.setPointerCapture(e.pointerId); } catch (err) {}
   li.classList.add('dragging');
   const move = ev => {
     if (ev.clientY < 70) scrollBy(0, -14); else if (ev.clientY > innerHeight - 110) scrollBy(0, 14);
@@ -649,7 +650,7 @@ $('#ed-stage').addEventListener('pointerdown', e => {
   }
   if (!best) return;
   e.preventDefault();
-  $('#ed-stage').setPointerCapture(e.pointerId);
+  try { $('#ed-stage').setPointerCapture(e.pointerId); } catch (err) {}
   ed.drag = best;
   if (best.c !== undefined) drawLoupe(ed.page.quad[best.c]);
 });

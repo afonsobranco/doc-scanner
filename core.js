@@ -157,6 +157,12 @@ export function fitLong(w, h, maxLong, upscale = 1) {
   return { w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(h * k)) };
 }
 
+/** Shrinks a quad by a fraction of its size in page space, so a hair of desk along the edges is left out. */
+export function insetQuad(q, f) {
+  const H = homography([[0, 0], [1, 0], [1, 1], [0, 1]], q);
+  return [[f, f], [1 - f, f], [1 - f, 1 - f], [f, 1 - f]].map(([u, v]) => applyH(H, u, v));
+}
+
 export const fullQuad = (w, h, inset = 0) => [[w * inset, h * inset], [w * (1 - inset), h * inset], [w * (1 - inset), h * (1 - inset)], [w * inset, h * (1 - inset)]];
 
 /* ---------- Image helpers for detection ---------- */

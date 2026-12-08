@@ -69,6 +69,10 @@ t('homography maps the corners and keeps straight lines straight', () => {
   const a = C.applyH(H, 0, 0), m = C.applyH(H, 50, 70), b = C.applyH(H, 100, 140);
   close((m[0] - a[0]) * (b[1] - a[1]) - (m[1] - a[1]) * (b[0] - a[0]), 0, 1e-6, 'collinear');
 });
+t('insetQuad shrinks towards the middle in page space', () => {
+  const q = C.insetQuad([[0, 0], [100, 0], [100, 200], [0, 200]], 0.1);
+  assert.deepEqual(q.map(p => p.map(v => Math.round(v * 1e6) / 1e6)), [[10, 20], [90, 20], [90, 180], [10, 180]]);
+});
 t('rotateQuad turns the output clockwise', () => {
   const q = ['TL', 'TR', 'BR', 'BL'];
   assert.deepEqual(C.rotateQuad(q, 0), q);
