@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Doc Scanner</title>
+  <meta name="description" content="Photograph documents and turn them into a clean multi-page PDF: page edges found for you, perspective straightened, filters for text. Everything happens on your device.">
+  <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b0f17" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Scanner">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <script>
+    // Apply the saved theme before first paint (key prefixed: the origin is shared with other tools).
+    try { var t = localStorage.getItem('doc-scanner-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+  <style>
+    /* Tokens: the hub's neutrals (afonsobranco.github.io styles.css) plus this tool's accent. */
+    :root {
+      color-scheme: light;
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-2: #eef0f4;
+      --border: #e2e5ea;
+      --border-strong: #cfd4dc;
+      --text: #0f172a;
+      --muted: #5b6474;
+      --faint: #6f7888;
+      --focus: #2563eb;
+      --ok: #16a34a;
+      --bad: #dc2626;
+      --bad-soft: rgba(220, 38, 38, 0.09);
+      --warn: #b45309;
+      --warn-soft: rgba(217, 119, 6, 0.12);
+      --accent: #3b5bdb;
+      --accent-btn: #3b5bdb;
+      --accent-strong: #2c46b8;
+      --accent-ink: #ffffff;
+      --accent-soft: rgba(59, 91, 219, 0.12);
+      --shadow: 0 1px 2px rgb(15 23 42 / 0.04), 0 1px 1px rgb(15 23 42 / 0.03);
+      --shadow-lg: 0 14px 40px rgb(15 23 42 / 0.2);
+      --radius: 14px;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --bar-h: 76px;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        color-scheme: dark;
+        --bg: #0b0f17; --surface: #131926; --surface-2: #1b2232; --border: #232b3a; --border-strong: #323c4f;
+        --text: #e6e9ef; --muted: #9aa3b2; --faint: #8891a1; --focus: #60a5fa; --ok: #22c55e; --bad: #f87171; --bad-soft: rgba(248, 113, 113, 0.13);
+        --warn: #fbbf24; --warn-soft: rgba(251, 191, 36, 0.13);
+        --accent: #8ea2ff; --accent-btn: #91a7ff; --accent-strong: #b3c1ff; --accent-ink: #0b1033; --accent-soft: rgba(145, 167, 255, 0.15);
+        --shadow: 0 1px 2px rgb(0 0 0 / 0.3); --shadow-lg: 0 16px 44px rgb(0 0 0 / 0.6);
+      }
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0b0f17; --surface: #131926; --surface-2: #1b2232; --border: #232b3a; --border-strong: #323c4f;
+      --text: #e6e9ef; --muted: #9aa3b2; --faint: #8891a1; --focus: #60a5fa; --ok: #22c55e; --bad: #f87171; --bad-soft: rgba(248, 113, 113, 0.13);
+      --warn: #fbbf24; --warn-soft: rgba(251, 191, 36, 0.13);
+      --accent: #8ea2ff; --accent-btn: #91a7ff; --accent-strong: #b3c1ff; --accent-ink: #0b1033; --accent-soft: rgba(145, 167, 255, 0.15);
+      --shadow: 0 1px 2px rgb(0 0 0 / 0.3); --shadow-lg: 0 16px 44px rgb(0 0 0 / 0.6);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 var(--sans);
+      font-variant-numeric: tabular-nums; min-height: 100vh; min-height: 100dvh; overflow-x: hidden;
+    }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    a { color: var(--accent-strong); }
+    :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    [hidden] { display: none !important; }
+    body:has(dialog[open]) { overflow: hidden; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+    svg.i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .file-in { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+    label:has(> .file-in) { cursor: pointer; position: relative; }
+    label:has(> .file-in:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+    .wrap {
+      max-width: 1040px; margin: 0 auto;
+      padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(var(--bar-h) + 28px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    }
+
+    /* Header */
+    header.top { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; min-height: 44px; }
+    .brand { display: flex; align-items: center; gap: 11px; min-width: 0; flex: 1; }
+    .brand > div { min-width: 0; }
+    .brand img { width: 36px; height: 36px; border-radius: 10px; flex: none; }
+    .brand h1 { font-size: 19px; line-height: 1.2; margin: 0; letter-spacing: -0.01em; }
+    .brand p { margin: 1px 0 0; color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .icon-btn {
+      display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; flex: none;
+      border: 1px solid var(--border); background: var(--surface); color: var(--muted); box-shadow: var(--shadow);
+    }
+    .icon-btn:hover { color: var(--text); border-color: var(--border-strong); }
+    .icon-btn.plain { border-color: transparent; background: transparent; box-shadow: none; }
+    .hub-link { text-decoration: none; }
+    .hub-link span { display: none; }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 0 15px; border-radius: 12px;
+      border: 1px solid var(--border-strong); background: var(--surface); font-weight: 600; font-size: 15px; white-space: nowrap; text-decoration: none; color: var(--text);
+    }
+    .btn:hover { background: var(--surface-2); }
+    .btn.primary { background: var(--accent-btn); border-color: var(--accent-btn); color: var(--accent-ink); }
+    .btn.primary:hover { filter: brightness(1.08); background: var(--accent-btn); }
+    .btn.danger { color: var(--bad); }
+    .btn.danger:hover { background: var(--bad-soft); }
+    .btn.small { min-height: 38px; padding: 0 12px; font-size: 14px; border-radius: 10px; }
+    .btn.big { min-height: 52px; padding: 0 20px; font-size: 16px; border-radius: 14px; }
+    .btn.ghost { border-color: transparent; background: transparent; }
+    .btn svg.i { width: 18px; height: 18px; }
+    .btn:disabled { opacity: .55; cursor: default; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    .link-btn { border: 0; background: none; padding: 0; color: var(--accent-strong); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; font-size: inherit; }
+
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+    .hint { color: var(--muted); font-size: 13.5px; }
+    .hint.small { font-size: 12.5px; }
+    .banner { display: flex; align-items: center; gap: 8px 12px; padding: 11px 14px; border-radius: 14px; font-size: 14px; margin-bottom: 14px; background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); }
+
+    /* Empty state */
+    .empty { text-align: center; padding: 30px 20px 26px; }
+    .empty .art { width: 84px; height: 84px; margin: 0 auto 14px; border-radius: 24px; background: var(--accent-soft); color: var(--accent-strong); display: grid; place-items: center; }
+    .empty .art svg.i { width: 42px; height: 42px; stroke-width: 1.6; }
+    .empty h2 { margin: 0 0 6px; font-size: 20px; }
+    .empty > p { margin: 0 auto 18px; max-width: 400px; color: var(--muted); font-size: 14.5px; }
+    .empty .btn-row { justify-content: center; }
+    .empty .alt { margin: 14px 0 0; color: var(--muted); font-size: 13.5px; }
+    .empty ul { text-align: left; max-width: 360px; margin: 22px auto 0; padding: 0; list-style: none; color: var(--muted); font-size: 14px; }
+    .empty ul li { display: flex; gap: 10px; align-items: flex-start; padding: 5px 0; }
+    .empty ul svg.i { width: 18px; height: 18px; color: var(--accent-strong); margin-top: 1px; }
+
+    /* Pages */
+    .doc-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 12px; min-height: 40px; }
+    .doc-head h2 { margin: 0; font-size: 17px; }
+    .pages { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .pg { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; display: flex; flex-direction: column; }
+    .pg.dragging { opacity: .55; outline: 2px dashed var(--accent); outline-offset: 2px; }
+    .pg-img { display: grid; place-items: center; border: 0; padding: 10px; margin: 0; background: var(--surface-2); aspect-ratio: 3 / 4; width: 100%; }
+    .pg-img img { max-width: 100%; max-height: 100%; display: block; box-shadow: 0 1px 4px rgb(0 0 0 / .18); background: #fff; }
+    .pg-img .busy { color: var(--muted); font-size: 13px; }
+    .pg-num { position: absolute; left: 8px; top: 8px; min-width: 26px; height: 26px; padding: 0 7px; border-radius: 99px; background: rgb(15 23 42 / .72); color: #fff; font-size: 13px; font-weight: 700; display: grid; place-items: center; pointer-events: none; }
+    .pg-warn { position: absolute; right: 8px; top: 8px; height: 26px; padding: 0 9px; border-radius: 99px; background: #b45309; color: #fff; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; gap: 4px; pointer-events: none; }
+    .pg-warn svg.i { width: 14px; height: 14px; }
+    .pg-bar { display: flex; align-items: center; justify-content: space-between; padding: 4px; border-top: 1px solid var(--border); }
+    .pg-bar button { width: 40px; height: 40px; border: 0; background: transparent; border-radius: 10px; color: var(--muted); display: grid; place-items: center; }
+    .pg-bar button:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+    .pg-bar button:disabled { opacity: .35; cursor: default; }
+    .pg-bar .grip { cursor: grab; touch-action: none; }
+    .pg-bar [data-del]:hover { color: var(--bad); }
+    .pg-add { display: grid; place-items: center; gap: 6px; border: 2px dashed var(--border-strong); border-radius: var(--radius); background: transparent; color: var(--muted); font-weight: 600; font-size: 14px; min-height: 160px; align-content: center; }
+    .pg-add:hover { border-color: var(--accent); color: var(--accent-strong); }
+    .pg-add svg.i { width: 28px; height: 28px; }
+    .tip { color: var(--muted); font-size: 13px; margin: 12px 2px 0; }
+
+    /* Bottom action bar */
+    .actionbar {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; gap: 8px; justify-content: center;
+      padding: 10px max(12px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+      background: color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      border-top: 1px solid var(--border);
+    }
+    .actionbar .btn { flex: 1 1 0; max-width: 220px; min-height: 52px; border-radius: 14px; }
+    .actionbar .btn.primary { flex-grow: 1.4; }
+
+    .about { color: var(--faint); font-size: 13px; text-align: center; margin-top: 26px; }
+
+    /* Dialogs */
+    dialog {
+      border: 0; padding: 0; color: var(--text); background: var(--surface); box-shadow: var(--shadow-lg);
+      width: 100%; max-width: 100%; max-height: 100%; height: 100%; margin: 0; border-radius: 0;
+    }
+    dialog::backdrop { background: rgb(2 6 23 / 0.55); }
+    dialog[open] { display: flex; flex-direction: column; }
+    .dlg-head { display: flex; align-items: center; gap: 8px; padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 10px max(18px, env(safe-area-inset-left)); border-bottom: 1px solid var(--border); flex: none; }
+    .dlg-head h2 { flex: 1; font-size: 17px; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dlg-body { padding: 16px max(18px, env(safe-area-inset-right)) 22px max(18px, env(safe-area-inset-left)); overflow-y: auto; flex: 1; overscroll-behavior: contain; }
+    .dlg-foot { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px max(18px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); border-top: 1px solid var(--border); flex: none; background: var(--surface); }
+    .dlg-foot .spacer { flex: 1; }
+    dialog.small { height: auto; max-width: min(440px, calc(100% - 32px)); margin: auto; border-radius: 18px; }
+    dialog.small .dlg-head { padding-top: 10px; }
+    dialog.small .dlg-foot { padding-bottom: 12px; justify-content: flex-end; }
+
+    /* Fields */
+    .field {
+      width: 100%; min-height: 46px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--border-strong);
+      background: var(--surface); outline: none; min-width: 0; font-size: 16px;
+    }
+    .field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .label { display: block; font-size: 13.5px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+    .fgroup + .fgroup { margin-top: 16px; }
+    .with-ext { position: relative; }
+    .with-ext .field { padding-right: 52px; }
+    .with-ext span { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--faint); font-size: 14px; pointer-events: none; }
+    .fhint { color: var(--faint); font-size: 12.5px; margin-top: 6px; }
+
+    .seg { display: inline-flex; padding: 3px; gap: 3px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border); max-width: 100%; }
+    .seg button { border: 0; background: transparent; min-height: 40px; padding: 0 12px; border-radius: 9px; font-size: 14px; font-weight: 600; color: var(--muted); white-space: nowrap; flex: 1; }
+    .seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+    .seg.full { display: flex; width: 100%; }
+
+    .result { margin-top: 20px; border-radius: 14px; background: var(--surface-2); padding: 14px; }
+    .result .line { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+    .result .line svg.i { color: var(--accent-strong); width: 24px; height: 24px; }
+    .result .sub { color: var(--muted); font-size: 13px; margin-top: 2px; font-weight: 400; }
+    .progress { height: 6px; border-radius: 99px; background: var(--border); overflow: hidden; margin-top: 10px; }
+    .progress span { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width .15s; }
+
+    /* Dark full-screen views: camera and page editor */
+    dialog.dark { background: #0b0d12; color: #f1f5f9; }
+    dialog.dark::backdrop { background: #000; }
+    .v-bar { display: flex; align-items: center; gap: 6px; padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 8px max(8px, env(safe-area-inset-left)); flex: none; }
+    .v-bar .t { flex: 1; font-size: 15px; font-weight: 600; color: #e2e8f0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 4px; }
+    .v-btn { width: 44px; height: 44px; border-radius: 12px; border: 0; background: rgba(255, 255, 255, .1); color: #fff; display: grid; place-items: center; flex: none; }
+    .v-btn:hover { background: rgba(255, 255, 255, .18); }
+    .v-btn:disabled { opacity: .35; }
+    .v-btn[aria-pressed="true"] { background: #fde047; color: #111; }
+    dialog.dark :focus-visible { outline-color: #fff; }
+    .d-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 46px; padding: 0 16px; border-radius: 12px; border: 0; background: rgba(255, 255, 255, .12); color: #fff; font-weight: 600; font-size: 15px; white-space: nowrap; }
+    .d-btn:hover { background: rgba(255, 255, 255, .2); }
+    .d-btn.primary { background: #91a7ff; color: #0b1033; }
+    .d-btn.primary:hover { background: #a8b9ff; }
+    .d-btn svg.i { width: 18px; height: 18px; }
+    .d-bottom { display: flex; align-items: center; gap: 8px; padding: 8px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); flex: none; }
+    .d-bottom .spacer { flex: 1; }
+
+    /* Camera */
+    .cam-stage { position: relative; flex: 1; overflow: hidden; background: #000; }
+    .cam-stage video, .cam-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .cam-stage video { object-fit: contain; }
+    .cam-msg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(340px, calc(100% - 40px)); text-align: center; color: #e2e8f0; font-size: 15px; }
+    .cam-msg .btn-row { justify-content: center; margin-top: 14px; }
+    .cam-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+    .cam-flash.on { animation: flash .35s ease-out; }
+    @keyframes flash { from { opacity: .75; } to { opacity: 0; } }
+    .cam-bottom { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 14px max(18px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); flex: none; }
+    .cam-bottom > :first-child { justify-self: start; }
+    .cam-bottom > :last-child { justify-self: end; }
+    .shutter { width: 74px; height: 74px; border-radius: 50%; border: 4px solid #fff; background: rgba(255, 255, 255, .25); padding: 0; position: relative; }
+    .shutter::after { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: #fff; transition: transform .1s; }
+    .shutter:active::after { transform: scale(.88); }
+    .shutter:disabled { opacity: .4; }
+    .cam-done { display: inline-flex; align-items: center; gap: 8px; min-height: 52px; padding: 4px 14px 4px 4px; border-radius: 14px; border: 0; background: rgba(255, 255, 255, .12); color: #fff; font-weight: 700; font-size: 15px; }
+    .cam-done img { width: 40px; height: 52px; object-fit: cover; border-radius: 8px; background: #fff; }
+    .cam-done:not(:has(img:not([hidden]))) { padding-left: 14px; }
+    .cam-gallery { width: 52px; height: 52px; border-radius: 14px; }
+
+    /* Editor */
+    .ed-stage { position: relative; flex: 1; overflow: hidden; display: grid; place-items: center; touch-action: none; user-select: none; -webkit-user-select: none; }
+    .crop-wrap { position: relative; }
+    .crop-wrap canvas, .prev-wrap canvas { display: block; width: 100%; height: 100%; }
+    .crop-wrap svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+    .crop-wrap .h { cursor: grab; }
+    .crop-wrap .h:focus { outline: none; }
+    .crop-wrap .h:focus-visible circle.ring { stroke: #fde047; stroke-width: 4; }
+    .prev-wrap { position: relative; box-shadow: 0 2px 18px rgb(0 0 0 / .5); background: #fff; }
+    .spinner { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+    .spinner span { width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, .25); border-top-color: #fff; animation: spin .8s linear infinite; }
+    .spinner.dark span { border-color: rgba(0, 0, 0, .15); border-top-color: #334155; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .loupe { position: absolute; top: 12px; width: 124px; height: 124px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 4px 18px rgb(0 0 0 / .55); pointer-events: none; background: #000; }
+    .ed-tools { flex: none; padding: 6px max(12px, env(safe-area-inset-right)) 2px max(12px, env(safe-area-inset-left)); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; }
+    .ed-tools .note { width: 100%; text-align: center; font-size: 13px; color: #cbd5e1; margin: 0 0 2px; }
+    .ed-tools .note.warn { color: #fcd34d; }
+    .filters { display: flex; gap: 4px; padding: 3px; border-radius: 12px; background: rgba(255, 255, 255, .08); width: 100%; max-width: 460px; }
+    .filters button { flex: 1; min-height: 42px; border: 0; border-radius: 9px; background: transparent; color: #cbd5e1; font-weight: 600; font-size: 14px; padding: 0 6px; white-space: nowrap; }
+    .filters button[aria-pressed="true"] { background: #f1f5f9; color: #0f172a; }
+    .weight { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 460px; font-size: 13px; color: #cbd5e1; }
+    .weight input { flex: 1; accent-color: #91a7ff; min-height: 32px; }
+
+    /* Toast */
+    .toast {
+      position: fixed; z-index: 100; left: 50%; transform: translateX(-50%);
+      bottom: calc(var(--bar-h) + 20px + env(safe-area-inset-bottom)); max-width: calc(100% - 32px); width: max-content;
+      display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; min-height: 50px;
+      background: var(--text); color: var(--bg); border-radius: 14px; box-shadow: var(--shadow-lg); font-size: 14.5px;
+    }
+    .toast button { border: 0; background: transparent; color: inherit; font-weight: 700; min-height: 40px; padding: 0 12px; border-radius: 8px; text-decoration: underline; text-underline-offset: 2px; }
+    .toast:not(:has(button:not([hidden]))) { padding-right: 16px; }
+    body:has(dialog[open]) .toast { bottom: calc(96px + env(safe-area-inset-bottom)); }
+    dialog.dark .toast { background: #f1f5f9; color: #0f172a; }
+
+    @media (min-width: 560px) {
+      .pages { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (min-width: 860px) {
+      .wrap { padding-top: 24px; }
+      .hub-link { display: inline-flex; width: auto; padding: 0 14px 0 12px; gap: 8px; font-weight: 600; font-size: 14px; }
+      .hub-link span { display: inline; }
+      .brand { flex: 0 1 auto; margin-right: auto; }
+      .pages { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      dialog:not(.dark) { height: auto; max-height: min(880px, calc(100% - 48px)); max-width: 520px; margin: auto; border-radius: 20px; }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      dialog[open]:not(.dark) { animation: rise .18s ease-out; }
+      @keyframes rise { from { transform: translateY(14px); opacity: .4; } to { transform: none; opacity: 1; } }
+    }
+  </style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.1A8.5 8.5 0 1 1 9.9 3.5a6.6 6.6 0 0 0 10.6 10.6z"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7.5" y="6.5" width="9" height="11" rx="1"/><path d="M10 10h4M10 13h4"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8a2 2 0 0 1 2-2h1.5l1.5-2h6l1.5 2H18a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></symbol>
+    <symbol id="i-pdf" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8M16 17H8M10 9H8"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.2"/><circle cx="15" cy="6" r="1.2"/><circle cx="9" cy="12" r="1.2"/><circle cx="15" cy="12" r="1.2"/><circle cx="9" cy="18" r="1.2"/><circle cx="15" cy="18" r="1.2"/></symbol>
+    <symbol id="i-rotl" viewBox="0 0 24 24"><path d="M3 4v5h5"/><path d="M3.5 9A9 9 0 1 1 6 18.5"/></symbol>
+    <symbol id="i-rotr" viewBox="0 0 24 24"><path d="M21 4v5h-5"/><path d="M20.5 9A9 9 0 1 0 18 18.5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-wand" viewBox="0 0 24 24"><path d="m4 20 11-11M14 4l1 2.5L17.5 7.5 15 8.5 14 11l-1-2.5L10.5 7.5 13 6.5zM19 13l.6 1.4 1.4.6-1.4.6L19 17l-.6-1.4L17 15l1.4-.6z"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-flash" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+    <symbol id="i-offline" viewBox="0 0 24 24"><path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M2 9a15 15 0 0 1 20 0"/><circle cx="12" cy="19.5" r="1"/></symbol>
+    <symbol id="i-crop" viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></symbol>
+  </svg>
+
+  <div class="wrap">
+    <header class="top">
+      <div class="brand">
+        <img src="icons/favicon.svg" alt="" width="36" height="36">
+        <div>
+          <h1>Doc Scanner</h1>
+          <p>Photos to a clean PDF, only on this device</p>
+        </div>
+      </div>
+      <a class="icon-btn hub-link" href="https://afonsobranco.github.io/" title="All tools" aria-label="All tools"><svg class="i" aria-hidden="true"><use href="#i-grid"/></svg><span>All tools</span></a>
+      <button type="button" class="icon-btn" id="theme-btn" aria-label="Switch to dark mode"><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg></button>
+    </header>
+
+    <div id="storage-banner" class="banner" role="alert" hidden>
+      <span>This browser isn't letting the app keep pages (private mode or storage full). They'll be lost if you close the tab, so save the PDF before you leave.</span>
+    </div>
+
+    <main>
+      <section id="empty" class="card empty" aria-labelledby="h-empty" hidden>
+        <div class="art"><svg class="i" aria-hidden="true"><use href="#i-scan"/></svg></div>
+        <h2 id="h-empty">Scan a document</h2>
+        <p>Photograph each page. The edges are found for you: adjust the corners if needed, pick a filter, then save everything as one PDF.</p>
+        <div class="btn-row">
+          <button type="button" class="btn primary big" data-action="scan"><svg class="i" aria-hidden="true"><use href="#i-camera"/></svg>Scan with camera</button>
+          <label class="btn big"><svg class="i" aria-hidden="true"><use href="#i-image"/></svg>Choose photos<input type="file" class="file-in pick-photos" accept="image/*" multiple></label>
+        </div>
+        <p class="alt">Or <label class="link-btn">use the phone's camera app<input type="file" class="file-in pick-capture" accept="image/*" capture="environment"></label> for the sharpest photos.</p>
+        <ul>
+          <li><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>Nothing is uploaded. Photos and PDFs never leave this device.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-crop"/></svg><span>Page edges found automatically, with corners you can drag.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-offline"/></svg><span>Works offline once it has loaded.</span></li>
+        </ul>
+      </section>
+
+      <section id="doc" aria-labelledby="doc-count" hidden>
+        <div class="doc-head">
+          <h2 id="doc-count" aria-live="polite">Pages</h2>
+          <button type="button" class="btn small ghost" id="new-btn"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>New scan</button>
+        </div>
+        <ol class="pages" id="pages"></ol>
+        <p class="tip">Tap a page to adjust its corners or filter. Drag the dots or use the arrows to reorder.</p>
+      </section>
+
+      <p class="about">Doc Scanner · works offline · nothing is uploaded<br>Part of <a href="https://afonsobranco.github.io/">Tuna's Utility Tools</a> · <a href="https://github.com/afonsobranco/doc-scanner" rel="noopener">Source on GitHub</a></p>
+    </main>
+  </div>
+
+  <nav class="actionbar" id="actionbar" aria-label="Scan actions" hidden>
+    <button type="button" class="btn" data-action="scan"><svg class="i" aria-hidden="true"><use href="#i-camera"/></svg>Scan</button>
+    <label class="btn"><svg class="i" aria-hidden="true"><use href="#i-image"/></svg>Photos<input type="file" class="file-in pick-photos" accept="image/*" multiple></label>
+    <button type="button" class="btn primary" id="export-btn"><svg class="i" aria-hidden="true"><use href="#i-pdf"/></svg>Save PDF</button>
+  </nav>
+
+  <!-- Camera -->
+  <dialog id="cam-dlg" class="dark" aria-label="Camera">
+    <div class="v-bar">
+      <button type="button" class="v-btn" data-close aria-label="Close camera"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+      <span class="t" id="cam-title">Scan</span>
+      <button type="button" class="v-btn" id="torch-btn" aria-label="Torch" aria-pressed="false" hidden><svg class="i" aria-hidden="true"><use href="#i-flash"/></svg></button>
+    </div>
+    <div class="cam-stage" id="cam-stage">
+      <video id="cam-video" playsinline muted autoplay></video>
+      <canvas id="cam-overlay" aria-hidden="true"></canvas>
+      <div class="cam-flash" id="cam-flash"></div>
+      <div class="cam-msg" id="cam-msg" role="status"></div>
+    </div>
+    <div class="cam-bottom">
+      <label class="v-btn cam-gallery" title="Choose photos"><svg class="i" aria-hidden="true"><use href="#i-image"/></svg><span class="sr-only">Choose photos</span><input type="file" class="file-in pick-photos" accept="image/*" multiple></label>
+      <button type="button" class="shutter" id="shutter" aria-label="Take photo" disabled></button>
+      <button type="button" class="cam-done" id="cam-done"><img id="cam-thumb" alt="" hidden><span id="cam-count">Done</span></button>
+    </div>
+  </dialog>
+
+  <!-- Page editor -->
+  <dialog id="editor" class="dark" aria-labelledby="ed-title">
+    <div class="v-bar">
+      <button type="button" class="v-btn" data-close aria-label="Cancel changes"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+      <span class="t" id="ed-title">Page</span>
+      <button type="button" class="v-btn" id="ed-retake" aria-label="Retake this page" title="Retake"><svg class="i" aria-hidden="true"><use href="#i-camera"/></svg></button>
+      <button type="button" class="v-btn" id="ed-jpg" aria-label="Save this page as JPG" title="Save as JPG"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg></button>
+      <button type="button" class="v-btn" id="ed-del" aria-label="Delete this page" title="Delete page"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg></button>
+    </div>
+    <div class="ed-stage" id="ed-stage">
+      <div class="crop-wrap" id="crop-wrap" hidden>
+        <canvas id="crop-canvas"></canvas>
+        <svg id="crop-svg" aria-label="Page corners"></svg>
+      </div>
+      <div class="prev-wrap" id="prev-wrap" hidden><canvas id="prev-canvas" aria-label="Preview of the cleaned page"></canvas></div>
+      <canvas class="loupe" id="loupe" width="248" height="248" hidden></canvas>
+      <div class="spinner" id="ed-spin" hidden><span></span></div>
+    </div>
+    <div class="ed-tools" id="crop-tools">
+      <p class="note" id="crop-note">Drag the corners onto the page's corners.</p>
+      <button type="button" class="d-btn" id="ed-auto"><svg class="i" aria-hidden="true"><use href="#i-scan"/></svg>Find edges</button>
+      <button type="button" class="d-btn" id="ed-full"><svg class="i" aria-hidden="true"><use href="#i-expand"/></svg>Whole photo</button>
+    </div>
+    <div class="ed-tools" id="enh-tools" hidden>
+      <div class="filters" role="group" aria-label="Filter" id="ed-filters">
+        <button type="button" data-f="color">Original</button>
+        <button type="button" data-f="clean">Clean</button>
+        <button type="button" data-f="gray">Greyscale</button>
+        <button type="button" data-f="bw">B&amp;W</button>
+      </div>
+      <label class="weight" id="ed-weight-row" hidden><span>Thin</span><input type="range" id="ed-weight" min="0" max="100" step="5" aria-label="Text weight"><span>Bold</span></label>
+    </div>
+    <div class="d-bottom" id="crop-bottom">
+      <span class="spacer"></span>
+      <button type="button" class="d-btn primary" id="ed-next">Next<svg class="i" aria-hidden="true"><use href="#i-right"/></svg></button>
+    </div>
+    <div class="d-bottom" id="enh-bottom" hidden>
+      <button type="button" class="d-btn" id="ed-back"><svg class="i" aria-hidden="true"><use href="#i-crop"/></svg>Corners</button>
+      <button type="button" class="v-btn" id="ed-rotl" aria-label="Rotate left"><svg class="i" aria-hidden="true"><use href="#i-rotl"/></svg></button>
+      <button type="button" class="v-btn" id="ed-rotr" aria-label="Rotate right"><svg class="i" aria-hidden="true"><use href="#i-rotr"/></svg></button>
+      <span class="spacer"></span>
+      <button type="button" class="d-btn primary" id="ed-save"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Done</button>
+    </div>
+  </dialog>
+
+  <!-- Export -->
+  <dialog id="export-dlg" aria-labelledby="ex-title">
+    <div class="dlg-head">
+      <h2 id="ex-title">Save as PDF</h2>
+      <button type="button" class="icon-btn plain" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="dlg-body">
+      <div class="fgroup">
+        <label class="label" for="ex-name">File name</label>
+        <div class="with-ext"><input id="ex-name" class="field" type="text" maxlength="80" autocomplete="off" enterkeyhint="done"><span>.pdf</span></div>
+      </div>
+      <div class="fgroup">
+        <span class="label" id="ex-paper-l">Paper size</span>
+        <div class="seg full" role="group" aria-labelledby="ex-paper-l" id="ex-paper">
+          <button type="button" data-v="a4">A4</button>
+          <button type="button" data-v="letter">Letter</button>
+        </div>
+      </div>
+      <div class="fgroup">
+        <span class="label" id="ex-q-l">Quality</span>
+        <div class="seg full" role="group" aria-labelledby="ex-q-l" id="ex-quality">
+          <button type="button" data-v="small">Small</button>
+          <button type="button" data-v="standard">Standard</button>
+          <button type="button" data-v="high">High</button>
+        </div>
+        <div class="fhint" id="ex-q-hint"></div>
+      </div>
+      <div class="result" aria-live="polite">
+        <div class="line"><svg class="i" aria-hidden="true"><use href="#i-pdf"/></svg><div><div id="ex-status">Preparing…</div><div class="sub" id="ex-sub">Made on this device. Nothing is uploaded.</div></div></div>
+        <div class="progress" id="ex-progress"><span></span></div>
+      </div>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" class="btn" id="ex-preview" disabled><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Preview</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="ex-download" disabled><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>Download</button>
+      <button type="button" class="btn primary" id="ex-share" hidden disabled><svg class="i" aria-hidden="true"><use href="#i-share"/></svg>Share</button>
+    </div>
+  </dialog>
+
+  <!-- Confirm -->
+  <dialog id="confirm-dlg" class="small" aria-labelledby="cf-title" aria-describedby="cf-text">
+    <div class="dlg-head"><h2 id="cf-title">Are you sure?</h2></div>
+    <div class="dlg-body"><p id="cf-text" style="margin:0"></p></div>
+    <div class="dlg-foot">
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="button" class="btn primary" id="cf-go">OK</button>
+    </div>
+  </dialog>
+
+  <input type="file" id="capture-in" class="file-in" accept="image/*" capture="environment" tabindex="-1" aria-hidden="true">
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden><span id="toast-text"></span><button type="button" id="toast-btn" hidden>Undo</button></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
