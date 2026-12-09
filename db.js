@@ -23,4 +23,6 @@ const result = req => new Promise((res, rej) => { req.onsuccess = () => res(req.
 export async function allPages() { const db = await open(); return result(db.transaction('pages').objectStore('pages').getAll()); }
 export async function putPages(list) { const db = await open(); const tx = db.transaction('pages', 'readwrite'); const st = tx.objectStore('pages'); for (const p of list) st.put(p); return done(tx); }
 export async function delPage(id) { const db = await open(); const tx = db.transaction('pages', 'readwrite'); tx.objectStore('pages').delete(id); return done(tx); }
+/* Replaces every page in one transaction (used when a Drive copy is pulled). */
+export async function replacePages(list) { const db = await open(); const tx = db.transaction('pages', 'readwrite'); const st = tx.objectStore('pages'); st.clear(); for (const p of list) st.put(p); return done(tx); }
 export async function clearPages() { const db = await open(); const tx = db.transaction('pages', 'readwrite'); tx.objectStore('pages').clear(); return done(tx); }

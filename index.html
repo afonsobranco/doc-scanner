@@ -105,6 +105,7 @@
     .icon-btn.plain { border-color: transparent; background: transparent; box-shadow: none; }
     .hub-link { text-decoration: none; }
     .hub-link span { display: none; }
+    [data-tuna-sync] { display: contents; }
 
     /* Buttons */
     .btn {
@@ -347,6 +348,7 @@
           <p>Photos to a clean PDF, only on this device</p>
         </div>
       </div>
+      <span data-tuna-sync></span>
       <a class="icon-btn hub-link" href="https://afonsobranco.github.io/" title="All tools" aria-label="All tools"><svg class="i" aria-hidden="true"><use href="#i-grid"/></svg><span>All tools</span></a>
       <button type="button" class="icon-btn" id="theme-btn" aria-label="Switch to dark mode"><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg></button>
     </header>
@@ -509,6 +511,7 @@
   <input type="file" id="capture-in" class="file-in" accept="image/*" capture="environment" tabindex="-1" aria-hidden="true">
   <div class="toast" id="toast" role="status" aria-live="polite" hidden><span id="toast-text"></span><button type="button" id="toast-btn" hidden>Undo</button></div>
 
+  <script src="/sync/v1/tuna-sync.js" data-app="doc-scanner" defer></script>
   <script type="module" src="app.js"></script>
 </body>
 </html>

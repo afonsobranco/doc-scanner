@@ -118,9 +118,11 @@ async function refreshThumb(p) {
   p.thumb = await toBlob(drawScaled(toCanvas(out), 360), 'image/jpeg', 0.82);
 }
 
-async function persist(list) {
-  if (!canStore) return;
-  try { await DB.putPages(list); } catch (e) { storageFailed(); }
+/* Tells Tuna Sync (Google Drive) that the scan changed. Thumbnail refreshes and pulls from Drive persist with sync = false. */
+function syncChanged() { try { window.TunaSync?.changed('doc-scanner'); } catch (e) {} }
+async function persist(list, sync = true) {
+  if (canStore) { try { await DB.putPages(list); } catch (e) { storageFailed(); } }
+  if (sync) syncChanged();
 }
 function storageFailed() { canStore = false; $('#storage-banner').hidden = false; }
 function renumber() { pages.forEach((p, i) => { p.order = i; }); }
@@ -220,7 +222,7 @@ function deletePage(id) {
   const [p] = pages.splice(i, 1);
   renumber();
   render();
-  if (canStore) DB.delPage(id).catch(storageFailed);
+  if (canStore) DB.delPage(id).then(syncChanged, storageFailed); else syncChanged();
   toast(`Page ${i + 1} deleted.`, {
     undo: () => { pages.splice(Math.min(i, pages.length), 0, p); renumber(); render(); persist(pages); },
   });
@@ -275,13 +277,14 @@ $('#pages').addEventListener('pointerdown', e => {
 });
 
 $('#new-btn').onclick = async () => {
-  if (!(await confirmBox('Start a new scan?', `This removes the ${plural(pages.length, 'page')} from this device. Save the PDF first if you need it.`, 'Start over'))) return;
+  const synced = !!window.TunaSync?.status?.('doc-scanner')?.connected;
+  if (!(await confirmBox('Start a new scan?', `This removes the ${plural(pages.length, 'page')} from this device${synced ? ' and from the Google Drive copy (sync is on)' : ''}. Save the PDF first if you need it.`, 'Start over'))) return;
   pages = [];
   for (const t of thumbs.values()) URL.revokeObjectURL(t.url);
   thumbs.clear(); srcCache.clear(); encCache.clear(); lastPixels = { key: '', data: null };
   ui.name = ''; saveUI();
   render();
-  if (canStore) DB.clearPages().catch(storageFailed);
+  if (canStore) DB.clearPages().then(syncChanged, storageFailed); else syncChanged();
 };
 
 /* ---------- Dialogs with the back button ----------
@@ -887,6 +890,52 @@ $('#theme-btn').onclick = () => {
 };
 darkMQ.addEventListener?.('change', syncTheme);
 
+/* ---------- Drive sync (Tuna Sync) ----------
+   Synced: the pages of the current scan, each with its source photo as a Blob plus corners, filter,
+   rotation and order. Tuna Sync stores every Blob once in Drive, keyed by its SHA-256, so moving a corner,
+   changing a filter or reordering uploads only the small JSON; a new or retaken page uploads its photo once.
+   Thumbnails are not synced: each device draws its own. The PDF settings and file name stay per device. */
+const SYNC_FIELDS = ['id', 'order', 'created', 'blob', 'w', 'h', 'srcRev', 'quad', 'autoQuad', 'found', 'edited', 'filter', 'weight', 'rot', 'rev'];
+function syncExport() {
+  return { app: 'doc-scanner', version: 1, pages: pages.map(p => Object.fromEntries(SYNC_FIELDS.map(k => [k, p[k] ?? null]))) };
+}
+const isQuad = q => Array.isArray(q) && q.length === 4 && q.every(pt => Array.isArray(pt) && pt.length === 2 && pt.every(Number.isFinite));
+function normalizeSyncedPage(r, i) {
+  if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !(r.blob instanceof Blob) || !isQuad(r.quad)) return null;
+  const num = (v, d) => (Number.isFinite(v) ? v : d);
+  return {
+    id: r.id.slice(0, 64), order: i, created: num(r.created, Date.now()), blob: r.blob, w: num(r.w, 0), h: num(r.h, 0), srcRev: num(r.srcRev, 1),
+    quad: r.quad, autoQuad: isQuad(r.autoQuad) ? r.autoQuad : r.quad, found: !!r.found, edited: !!r.edited,
+    filter: C.FILTERS[r.filter] ? r.filter : 'clean', weight: num(r.weight, 50), rot: [0, 90, 180, 270].includes(r.rot) ? r.rot : 0, rev: num(r.rev, 1), thumb: null,
+  };
+}
+async function syncImport(d) {
+  if (d && d.app !== 'doc-scanner') throw new Error('Not a Doc Scanner copy'); // keep local pages untouched
+  const next = (d && Array.isArray(d.pages) ? d.pages.slice().sort((a, b) => num0(a.order) - num0(b.order)) : []).map(normalizeSyncedPage).filter(Boolean);
+  next.forEach((p, i) => { p.order = i; });
+  if (canStore) { try { await DB.replacePages(next); } catch (e) { storageFailed(); } }
+  // Pages under the screen were replaced: close the editor and export sheet, drop cached renders.
+  const cam = $('#cam-dlg').open ? stack.indexOf($('#cam-dlg')) + 1 : 0;
+  if (stack.length > cam) closeDialogs(stack.length - cam);
+  pages = next;
+  for (const t of thumbs.values()) URL.revokeObjectURL(t.url);
+  thumbs.clear(); srcCache.clear(); encCache.clear(); lastPixels = { key: '', data: null };
+  render();
+  (async () => { for (const p of next) { if (p.thumb || !pages.includes(p)) continue; try { await refreshThumb(p); render(); persist([p], false); } catch (e) {} } })();
+}
+const num0 = v => (Number.isFinite(v) ? v : 0);
+function registerSync() {
+  const ts = window.TunaSync;
+  if (!ts || !ts.register) return; // the shared script didn't load (offline first visit, blocked): the app works as before
+  ts.register({
+    app: 'doc-scanner', title: 'Doc Scanner', schemaVersion: 1,
+    exportData: syncExport,
+    importData: syncImport,
+    isEmpty: d => !d || !Array.isArray(d.pages) || d.pages.length === 0,
+    summarize: d => plural(Array.isArray(d.pages) ? d.pages.length : 0, 'page'),
+  });
+}
+
 /* ---------- Start ---------- */
 async function init() {
   syncTheme();
@@ -894,9 +943,10 @@ async function init() {
     pages = (await DB.allPages()).filter(p => p && p.blob && p.quad).sort((a, b) => a.order - b.order);
   } catch (e) { storageFailed(); }
   render();
+  registerSync();
   for (const p of pages) {
     if (p.thumb) continue;
-    try { await refreshThumb(p); render(); persist([p]); } catch (e) {}
+    try { await refreshThumb(p); render(); persist([p], false); } catch (e) {}
   }
   if (new URLSearchParams(location.search).has('scan')) {
     history.replaceState(null, '', location.pathname);

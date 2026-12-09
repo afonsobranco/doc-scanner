@@ -23,6 +23,12 @@ No libraries. [`core.js`](core.js) has no DOM code and holds all of it:
 
 Photos are kept up to 4000 px on the long side. Output sizes: Small 1600 px (B&W 2200), Standard 2200 px (B&W 2900), High 3300 px (B&W 3508) on the long side, never larger than the photo allows.
 
+## Google Drive sync
+
+Optional, off until you connect it from the sync chip in the header. It uses the shared [Tuna Sync](https://github.com/afonsobranco/afonsobranco.github.io/tree/main/sync) module from the hub, which keeps a copy in your own Google Drive (the hidden app folder) and nowhere else. Every photo is stored there as its own file, named by its SHA-256, so a photo is uploaded once and an edit uploads only the small JSON. If both devices changed, the app asks which version to keep. The app works the same without it, offline, or if the sync script can't load. The manual backup is unchanged.
+
+Synced: the pages of the current scan: each source photo, with its corners, filter, rotation and order. Thumbnails are redrawn on each device. Not synced: the PDF settings and file name, theme. "New scan" also empties the Drive copy while sync is on (the dialog says so). Phone photos are a few MB each, so each new page is a one-off upload of that size.
+
 ## Privacy and storage
 
 Same origin as the other tools, so everything is prefixed:
